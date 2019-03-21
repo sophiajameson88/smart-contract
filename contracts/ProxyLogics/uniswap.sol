@@ -14,43 +14,28 @@ interface AddressRegistry {
     function getAddr(string calldata name) external view returns (address);
 }
 
-interface UniswapFactoryInterface {
-    // Get Exchange and Token Info
+// Uniswap's factory Interface
+interface UniswapFactory {
+    // get exchange from token's address
     function getExchange(address token) external view returns (address exchange);
-    function getToken(address exchange) external view returns (address token);
 }
 
-// Solidity Interface
+// Uniswap's exchange Interface
 interface UniswapExchange {
-    // Address of ERC20 token sold on this exchange
-    function tokenAddress() external view returns (address token);
-    // Address of Uniswap Factory
-    function factoryAddress() external view returns (address factory);
     // Get Prices
     function getEthToTokenInputPrice(uint256 eth_sold) external view returns (uint256 tokens_bought);
     function getEthToTokenOutputPrice(uint256 tokens_bought) external view returns (uint256 eth_sold);
     function getTokenToEthInputPrice(uint256 tokens_sold) external view returns (uint256 eth_bought);
     function getTokenToEthOutputPrice(uint256 eth_bought) external view returns (uint256 tokens_sold);
     // Trade ETH to ERC20
-    function ethToTokenSwapInput(uint256 min_tokens, uint256 deadline) external payable returns (uint256  tokens_bought);
     function ethToTokenTransferInput(uint256 min_tokens, uint256 deadline, address recipient) external payable returns (uint256  tokens_bought);
-    function ethToTokenSwapOutput(uint256 tokens_bought, uint256 deadline) external payable returns (uint256  eth_sold);
     function ethToTokenTransferOutput(uint256 tokens_bought, uint256 deadline, address recipient) external payable returns (uint256  eth_sold);
     // Trade ERC20 to ETH
-    function tokenToEthSwapInput(uint256 tokens_sold, uint256 min_eth, uint256 deadline) external returns (uint256  eth_bought);
     function tokenToEthTransferInput(uint256 tokens_sold, uint256 min_tokens, uint256 deadline, address recipient) external returns (uint256  eth_bought);
-    function tokenToEthSwapOutput(uint256 eth_bought, uint256 max_tokens, uint256 deadline) external returns (uint256  tokens_sold);
     function tokenToEthTransferOutput(uint256 eth_bought, uint256 max_tokens, uint256 deadline, address recipient) external returns (uint256  tokens_sold);
     // Trade ERC20 to ERC20
-    function tokenToTokenSwapInput(uint256 tokens_sold, uint256 min_tokens_bought, uint256 min_eth_bought, uint256 deadline, address token_addr) external returns (uint256  tokens_bought);
     function tokenToTokenTransferInput(uint256 tokens_sold, uint256 min_tokens_bought, uint256 min_eth_bought, uint256 deadline, address recipient, address token_addr) external returns (uint256  tokens_bought);
-    function tokenToTokenSwapOutput(uint256 tokens_bought, uint256 max_tokens_sold, uint256 max_eth_sold, uint256 deadline, address token_addr) external returns (uint256  tokens_sold);
     function tokenToTokenTransferOutput(uint256 tokens_bought, uint256 max_tokens_sold, uint256 max_eth_sold, uint256 deadline, address recipient, address token_addr) external returns (uint256  tokens_sold);
-    // Trade ERC20 to Custom Pool
-    function tokenToExchangeSwapInput(uint256 tokens_sold, uint256 min_tokens_bought, uint256 min_eth_bought, uint256 deadline, address exchange_addr) external returns (uint256  tokens_bought);
-    function tokenToExchangeTransferInput(uint256 tokens_sold, uint256 min_tokens_bought, uint256 min_eth_bought, uint256 deadline, address recipient, address exchange_addr) external returns (uint256  tokens_bought);
-    function tokenToExchangeSwapOutput(uint256 tokens_bought, uint256 max_tokens_sold, uint256 max_eth_sold, uint256 deadline, address exchange_addr) external returns (uint256  tokens_sold);
-    function tokenToExchangeTransferOutput(uint256 tokens_bought, uint256 max_tokens_sold, uint256 max_eth_sold, uint256 deadline, address recipient, address exchange_addr) external returns (uint256  tokens_sold);
 }
 
 
@@ -64,8 +49,8 @@ contract Registry {
         AddressRegistry addrReg = AddressRegistry(addressRegistry);
         return addrReg.getAddr(name);
     }
-
 }
+
 
 contract Trade is Registry {
     
@@ -73,7 +58,7 @@ contract Trade is Registry {
 
     // Get Uniswap's Exchange address from Factory Contract
     function _getExchangeAddress(address _token) internal view returns (address) {
-        UniswapFactoryInterface uniswapMain = UniswapFactoryInterface(getAddress("uniswap"));
+        UniswapFactory uniswapMain = UniswapFactory(getAddress("uniswap"));
         return uniswapMain.getExchange(_token);
     }
 
@@ -104,7 +89,11 @@ contract Trade is Registry {
      * @param dest - Token address to buy (for ETH it's "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
      * @param srcAmt - source token amount
     */
-    function getExpectedRateSrcUniswap(address src, address dest, uint srcAmt) external view returns (uint256) {
+    function getExpectedRateSrcUniswap(
+        address src,
+        address dest,
+        uint srcAmt
+    ) external view returns (uint256) {
         if (src == getAddress("eth")) {
             // define uniswap exchange with dest address
             UniswapExchange exchangeContract = UniswapExchange(_getExchangeAddress(dest));
@@ -184,7 +173,6 @@ contract Trade is Registry {
             return ethBought;
         } else {
             UniswapExchange exchangeContract = UniswapExchange(_getExchangeAddress(src));
-            uint ethBought = exchangeContract.getTokenToEthInputPrice(srcAmt);
             uint tokensBought = exchangeContract.tokenToTokenTransferInput(srcAmt, minDestAmt, uint(0), deadline, msg.sender, dest);
             return tokensBought;
         }
@@ -217,7 +205,7 @@ contract Trade is Registry {
 
         if (src == eth) {
             UniswapExchange exchangeContract = UniswapExchange(_getExchangeAddress(dest));
-            uint ethSold = exchangeContract.ethToTokenTransferInput.value(ethQty)(destAmt, deadline, msg.sender);
+            uint ethSold = exchangeContract.ethToTokenTransferOutput.value(ethQty)(destAmt, deadline, msg.sender);
             if (ethSold < ethQty) {
                 uint srcToReturn = ethQty - ethSold;
                 msg.sender.transfer(srcToReturn);
@@ -225,7 +213,7 @@ contract Trade is Registry {
             return ethSold;
         } else if (dest == eth) {
             UniswapExchange exchangeContract = UniswapExchange(_getExchangeAddress(src));
-            uint tokensSold = exchangeContract.tokenToEthTransferInput(destAmt, maxSrcAmt, deadline, msg.sender);
+            uint tokensSold = exchangeContract.tokenToEthTransferOutput(destAmt, maxSrcAmt, deadline, msg.sender);
             if (tokensSold < maxSrcAmt) {
                 IERC20 srcTkn = IERC20(src);
                 uint srcToReturn = maxSrcAmt - tokensSold;
@@ -234,8 +222,6 @@ contract Trade is Registry {
             return tokensSold;
         } else {
             UniswapExchange exchangeContractSrc = UniswapExchange(_getExchangeAddress(src));
-            UniswapExchange exchangeContractdest = UniswapExchange(_getExchangeAddress(dest));
-            uint ethBought = exchangeContractdest.getTokenToEthInputPrice(destAmt);
             uint tokensSold = exchangeContractSrc.tokenToTokenTransferOutput(destAmt, maxSrcAmt, uint(0-1), deadline, msg.sender, dest);
             if (tokensSold < maxSrcAmt) {
                 IERC20 srcTkn = IERC20(src);
